@@ -51,7 +51,7 @@ input:focus, select:focus, textarea:focus { border-color: #ad7383; box-shadow: 0
 .filter-panel { display: grid; grid-template-columns: 1fr 1.1fr 1.7fr 1.5fr; gap: 13px; padding: 16px; border: 1px solid var(--line); border-radius: 15px; background: white; }
 .filter-panel label { font-size: 10px; }
 .filter-panel input, .filter-panel select { padding: 9px 10px; font-size: 12px; }
-.metrics-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 13px; margin: 17px 0; }
+.metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; margin: 17px 0; }
 .metric-card { min-height: 130px; display: flex; flex-direction: column; justify-content: center; padding: 20px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: 0 6px 18px #46252d08; }
 .metric-card > span { color: #77666c; font-size: 11px; font-weight: 700; }
 .metric-card strong { margin: 8px 0 5px; color: var(--wine-dark); font-size: 31px; letter-spacing: -.06em; }
@@ -72,6 +72,27 @@ input:focus, select:focus, textarea:focus { border-color: #ad7383; box-shadow: 0
 .bar-row strong { color: var(--wine); text-align: right; }
 .bar-track { height: 10px; overflow: hidden; border-radius: 99px; background: #f4eaed; }
 .bar-track i { display: block; height: 100%; min-width: 0; border-radius: inherit; background: linear-gradient(90deg, #bb8995, #623542); }
+.analysis-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.analysis-grid .content-card { min-width: 0; }
+.funnel-chart { display: grid; gap: 14px; }
+.funnel-step { display: grid; gap: 6px; }
+.funnel-step-label { display: flex; justify-content: space-between; gap: 12px; color: #65565b; font-size: 11px; }
+.funnel-step-label strong { color: var(--wine); }
+.funnel-step small, .chart-note { color: #95848a; font-size: 10px; }
+.chart-note { margin: 15px 0 0; }
+.chart-legend { display: flex; gap: 16px; margin: -2px 0 15px; color: #77666c; font-size: 10px; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend i { width: 9px; height: 9px; border-radius: 3px; }
+.legend-done, .compare-done { background: #8aa995; }
+.legend-late, .compare-late { background: #ad6675; }
+.compare-chart { display: grid; gap: 10px; }
+.compare-row { display: grid; grid-template-columns: minmax(92px, 130px) minmax(80px, 1fr) 55px; align-items: center; gap: 9px; color: #65565b; font-size: 10px; }
+.compare-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-row strong { color: var(--wine); text-align: right; font-size: 10px; }
+.compare-track { height: 10px; display: flex; overflow: hidden; border-radius: 99px; background: #f4eaed; }
+.compare-track i { display: block; height: 100%; min-width: 0; }
+.compare-track .compare-done { border-radius: 99px 0 0 99px; }
+.compare-track .compare-late { border-radius: 0 99px 99px 0; }
 table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
 th { padding: 11px 12px; border-bottom: 1px solid var(--line); color: #95848a; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .055em; }
 td { padding: 13px 12px; border-bottom: 1px solid #f2eaed; color: #594c51; font-size: 12px; }
@@ -123,6 +144,7 @@ code { padding: 2px 5px; border-radius: 5px; color: var(--wine); background: #f8
   .app-shell { grid-template-columns: 205px minmax(0, 1fr); }
   .filter-panel { grid-template-columns: repeat(2, 1fr); }
   .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+  .analysis-grid { grid-template-columns: 1fr; }
   .report-form { grid-template-columns: repeat(2, 1fr); }
   .history-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -146,6 +168,7 @@ code { padding: 2px 5px; border-radius: 5px; color: var(--wine); background: #f8
   .metric-card strong { font-size: 26px; }
   .metric-card > span { font-size: 10px; }
   .content-card { padding: 15px 12px; }
+  .compare-row { grid-template-columns: minmax(82px, 105px) minmax(60px, 1fr) 48px; gap: 7px; }
   .report-form { gap: 10px; }
   .history-toolbar { grid-template-columns: 1fr; }
   .detail-list { grid-template-columns: 1fr; }
