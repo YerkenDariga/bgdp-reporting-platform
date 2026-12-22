@@ -6,6 +6,7 @@ type Point = { id: string; code: string; city: string; point_name: string; franc
 type ScopedRow = { point_id: string | null; direction: string | null };
 type Lead = ScopedRow & { bitrix_id: number; broker_bitrix_user_id: number | null; broker_name: string | null; status_id: string | null; source_id: string | null; utm_campaign: string | null; quality: string | null; first_contact_at: string | null; consultation_at: string | null; bank_application_at: string | null; bank_result: string | null; response_minutes: number | null; created_at: string | null };
 type Deal = ScopedRow & { bitrix_id: number; broker_bitrix_user_id: number | null; broker_name: string | null; category_id: string | null; stage_id: string | null; stage_semantic_id: string | null; opportunity: number | null; currency_id: string | null; utm_campaign: string | null; created_at: string | null; closed_at: string | null };
+type DealStage = { category_id: number; stage_id: string; category_name: string; stage_name: string; sort_order: number; semantics: string | null; direction: string | null };
 type Activity = ScopedRow & { bitrix_id: number; broker_bitrix_user_id: number | null; broker_name: string | null; responsible_user_id: number | null; activity_type: string | null; created_at: string | null; due_at: string | null; is_completed: boolean; completed_at: string | null };
 type ManualReport = { id: string; point_id: string; report_date: string; report_type: string; broker_name: string | null; broker_bitrix_user_id: number | null; outside_crm_leads: number; outside_crm_consultations: number; outside_crm_bank_apps: number; outside_crm_approvals: number; outside_crm_refusals: number; daily_summary: string | null; challenges: string | null; priority_tomorrow: string | null; linked_crm_ids: string | null; submitted_by_name: string | null; week_start: string | null; week_end: string | null; mentor_name: string | null; meetings_with_brokers: number; cases_reviewed: number; escalations_to_uk: number; point_checks: number; risks: string | null; uk_decisions: string | null; next_week_tasks: string | null; task_due_date: string | null; task_status: string | null; plan_successful_deals: number | null; plan_amount: number | null; approved_by: string | null; approved_at: string | null; plan_note: string | null; status: string; created_by: string; created_at: string };
 type Expense = { id: string; point_id: string; expense_date: string; source: string | null; utm_campaign: string | null; amount: number; comment: string | null };
@@ -20,6 +21,7 @@ let currentRole: AppRole = 'pending';
 let points: Point[] = [];
 let leads: Lead[] = [];
 let deals: Deal[] = [];
+let dealStages: DealStage[] = [];
 let activities: Activity[] = [];
 let reports: ManualReport[] = [];
 let expenses: Expense[] = [];
@@ -133,6 +135,7 @@ async function loadData(month = currentMonth()): Promise<void> {
     }
     const directory = await selectAll<{ bitrix_user_id: number; full_name: string }>('bitrix_user_directory', 'bitrix_user_id,full_name');
     bitrixUserNames = Object.fromEntries(directory.map((item) => [Number(item.bitrix_user_id), item.full_name]));
+    dealStages = await selectAll<DealStage>('crm_deal_stages', 'category_id,stage_id,category_name,stage_name,sort_order,semantics,direction');
     const pointIds = points.map((point) => point.id);
     if (!pointIds.length && !globalRoles.includes(currentRole)) {
       leads = []; deals = []; activities = []; reports = []; expenses = [];
@@ -266,6 +269,29 @@ function renderDashboard(month = currentMonth()): void {
   const leadCounts = shownPoints.map((point) => ({ point, count: visibleLeads.filter((lead) => lead.point_id === point.id).length }));
   const maxLeadCount = Math.max(1, ...leadCounts.map((item) => item.count));
   const leadBars = [...leadCounts].sort((a, b) => b.count - a.count).map(({ point, count }) => `<div class="bar-row"><span>${esc(point.city)} · ${esc(point.point_name)}</span><div class="bar-track"><i style="width:${Math.round(count / maxLeadCount * 100)}%"></i></div><strong>${count}</strong></div>`).join('');
+  const dealStageCounts = new Map<string, number>();
+  for (const deal of visibleDeals) {
+    if (!deal.stage_id) continue;
+    const key = `${Number(deal.category_id || 0)}:${deal.stage_id}`;
+    dealStageCounts.set(key, (dealStageCounts.get(key) ?? 0) + 1);
+  }
+  const stageByKey = new Map(dealStages.map((stage) => [`${Number(stage.category_id)}:${stage.stage_id}`, stage]));
+  const stageRows = dealStages
+    .filter((stage) => !directionFilter || stage.direction === directionFilter)
+    .map((stage) => {
+      const key = `${Number(stage.category_id)}:${stage.stage_id}`;
+      const pipelineLabel = directions[stage.direction ?? ''] ?? stage.category_name;
+      return { key, categoryId: Number(stage.category_id), sortOrder: Number(stage.sort_order || 0), label: `${pipelineLabel} · ${stage.stage_name}`, count: dealStageCounts.get(key) ?? 0 };
+    });
+  for (const [key, count] of dealStageCounts) {
+    if (stageByKey.has(key)) continue;
+    const deal = visibleDeals.find((item) => `${Number(item.category_id || 0)}:${item.stage_id}` === key);
+    if (!deal) continue;
+    const pipelineLabel = directions[deal.direction ?? ''] ?? `Воронка ${Number(deal.category_id || 0)}`;
+    stageRows.push({ key, categoryId: Number(deal.category_id || 0), sortOrder: 9999, label: `${pipelineLabel} · ${deal.stage_id}`, count });
+  }
+  const maxStageCount = Math.max(1, ...stageRows.map((item) => item.count));
+  const stageBars = stageRows.sort((a, b) => a.categoryId - b.categoryId || a.sortOrder - b.sortOrder).map(({ label, count }) => `<div class="bar-row"><span title="${esc(label)}">${esc(label)}</span><div class="bar-track"><i style="width:${Math.round(count / maxStageCount * 100)}%"></i></div><strong>${count}</strong></div>`).join('');
   const funnelSteps = [
     { label: 'Новые обращения', count: visibleLeads.length },
     { label: 'Проведена консультация', count: consultations },
@@ -311,6 +337,7 @@ function renderDashboard(month = currentMonth()): void {
       <section class="metrics-grid" id="overview"><article class="metric-card"><span>Заявки из CRM</span><strong>${visibleLeads.length}</strong><small>По выбранным точкам</small></article><article class="metric-card"><span>Консультации</span><strong>${consultations}</strong><small>Дата консультации в CRM</small></article><article class="metric-card"><span>Заявки в банк</span><strong>${bankApps}</strong><small>Дата подачи в CRM</small></article><article class="metric-card accent-card"><span>Успешные сделки</span><strong>${wonDeals.length}</strong><small>Стадия Bitrix24</small></article><article class="metric-card"><span>Просроченные действия</span><strong>${overdue}</strong><small>${onTime} действий закрыто в срок</small></article><article class="metric-card"><span>Конверсия в консультацию</span><strong>${visibleLeads.length ? Math.round(consultations / visibleLeads.length * 100) : 0}%</strong><small>Консультации / обращения</small></article><article class="metric-card"><span>Конверсия в заявку</span><strong>${consultations ? Math.round(bankApps / consultations * 100) : 0}%</strong><small>Заявки в банк / консультации</small></article><article class="metric-card"><span>Доля одобрений</span><strong>${bankApps ? Math.round(approvedLeads / bankApps * 100) : 0}%</strong><small>Одобрения / заявки в банк</small></article></section>
       <section class="content-card"><div class="section-heading"><div><p class="eyebrow">Сводка по точкам</p><h2>Работа филиалов</h2></div><span class="subtle-count">${shownPoints.length} точек</span></div>${perPoint ? `<div class="table-wrap"><table><thead><tr><th>Точка / профиль Bitrix</th><th>Лиды</th><th>Сделки</th><th>Успешные / план</th><th>Просрочки</th><th>Первый контакт</th><th>План суммы</th><th>Реклама</th></tr></thead><tbody>${perPoint}</tbody></table></div>` : '<p class="empty-state">Нет точек, доступных вашему аккаунту. Попросите УК назначить точку.</p>'}</section>
       <section class="content-card"><div class="section-heading"><div><p class="eyebrow">Визуальное сравнение</p><h2>Новые лиды по точкам</h2></div><span class="subtle-count">${esc(monthText)}</span></div>${leadBars ? `<div class="bar-chart">${leadBars}</div>` : '<p class="empty-state">Нет доступных точек.</p>'}</section>
+      <section class="content-card"><div class="section-heading"><div><p class="eyebrow">Текущий этап сделки в Bitrix24</p><h2>Заявки по этапам воронки</h2><p class="muted">Показаны сделки, созданные в выбранном месяце, сгруппированные по их текущему этапу. Город, точка и направление учитываются в фильтрах выше.</p></div></div>${stageBars ? `<div class="bar-chart stage-chart">${stageBars}</div>` : '<p class="empty-state">Названия этапов ещё не загружены. Нажмите «Обновить из Bitrix24».</p>'}</section>
       <div class="analysis-grid"><section class="content-card"><div class="section-heading"><div><p class="eyebrow">Конверсия обращений</p><h2>Воронка продаж</h2></div></div><div class="funnel-chart">${funnelBars}</div><p class="chart-note">Конверсия считается от предыдущего этапа по выбранному месяцу и фильтрам.</p></section><section class="content-card"><div class="section-heading"><div><p class="eyebrow">Операционная нагрузка</p><h2>Действия по точкам</h2></div></div><div class="chart-legend"><span><i class="legend-done"></i>Закрыто</span><span><i class="legend-late"></i>Просрочено</span></div>${taskBars ? `<div class="compare-chart">${taskBars}</div>` : '<p class="empty-state">За выбранный период нет действий.</p>'}<p class="chart-note">Сравнение задач и действий по Bitrix24.</p></section></div>
       <section class="content-card"><div class="section-heading"><div><p class="eyebrow">Ответственный в карточке — франчайзи</p><h2>Работа брокеров</h2><p class="muted">Лиды и сделки считаются по отдельному полю «Брокер». Действия — по ответственному в задаче. Вручную добавляются только результаты вне CRM.</p></div></div>${actorRows ? `<div class="table-wrap"><table><thead><tr><th>Брокер / сотрудник</th><th>Лиды</th><th>Сделки</th><th>Действия</th><th>Просрочки</th><th>Заявки в банк вне CRM</th></tr></thead><tbody>${actorRows}</tbody></table></div>` : '<p class="empty-state">Сводка появится после настройки поля «Брокер» в Bitrix и отправки первых отчётов.</p>'}</section>
       <section class="content-card entry-card" id="manual-entry"><div class="section-heading"><div><p class="eyebrow">Ручные показатели из шаблона BGDP</p><h2 id="report-form-heading">Новый отчёт</h2><p class="muted">Выберите тип отчёта и точку, затем заполните показатели. Вне CRM учитывайте только отдельные обращения. Не вносите ФИО и телефоны клиентов.</p></div></div><div class="tip-strip"><span>01 · Точка подставится сама, если она у вас одна</span><span>02 · Черновик сохранится в общей базе</span><span>03 · Все записи доступны в истории</span></div><form id="report-form" class="report-form"><label>Тип отчёта<select id="report-type" name="report_type">${allowedReportTypes.map((type) => `<option value="${type}">${esc(reportTypeLabel(type))}</option>`).join('')}</select></label><label>Точка<select name="point_id" required><option value="">Выберите точку</option>${scopedPointOptions}</select></label><div class="wide-field" id="report-fields"></div><div class="wide-field form-actions"><button class="primary-button" id="submit-report" type="submit">Отправить отчёт</button><button class="secondary-button" id="save-report-draft" type="button">Сохранить черновик</button><button class="text-button" id="new-report" type="button">Новый отчёт</button><span class="form-message" role="status"></span></div></form></section>
@@ -542,11 +569,13 @@ async function syncBitrix(): Promise<void> {
   busy = true; button.disabled = true;
   let leadStart: number | null = 0; let dealStart: number | null = 0; let activityStart: number | null = 0;
   let totalLeads = 0; let totalDeals = 0; let totalActivities = 0; let unmatched = 0; let calls = 0;
+  let stageSyncWarning = '';
   try {
     status.textContent = 'Синхронизирую заявки и сделки…';
     do {
       const { data, error } = await supabase.functions.invoke('bitrix-sync', { body: { leadStart, dealStart } });
       if (error) throw error;
+      if (data.stageSyncWarning) stageSyncWarning = String(data.stageSyncWarning);
       totalLeads += Number(data.leadsUpserted || 0); totalDeals += Number(data.dealsUpserted || 0);
       unmatched += Number(data.unmatchedLeadOwners || 0) + Number(data.unmatchedDealOwners || 0);
       leadStart = data.leadNext ?? null; dealStart = data.dealNext ?? null; calls += 1;
@@ -565,7 +594,9 @@ async function syncBitrix(): Promise<void> {
     if (calls >= 500 && activityStart !== null) throw new Error('Синхронизация активностей остановлена на лимите пакетов. Запустите обновление ещё раз.');
     await loadData(document.querySelector<HTMLInputElement>('#month-filter')?.value ?? currentMonth());
     const freshStatus = document.querySelector<HTMLElement>('#sync-status');
-    if (freshStatus) freshStatus.textContent = `Готово: ${totalLeads} заявок, ${totalDeals} сделок, ${totalActivities} активностей. Не привязано к точке: ${unmatched}.`;
+    if (freshStatus) freshStatus.textContent = stageSyncWarning
+      ? `Данные CRM обновлены, но этапы не загрузились: ${stageSyncWarning}`
+      : `Готово: ${totalLeads} заявок, ${totalDeals} сделок, ${totalActivities} активностей. Не привязано к точке: ${unmatched}.`;
   } catch (error) {
     status.textContent = `Синхронизация не завершена: ${error instanceof Error ? error.message : 'проверьте настройки Bitrix24 и сервера'}`;
   } finally {

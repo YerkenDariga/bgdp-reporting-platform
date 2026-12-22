@@ -40,6 +40,20 @@ async function collectPages(base: string, method: string, fields: string[], firs
   return { rows, next: start };
 }
 
+async function readBitrixStages(base: string, entityId: string): Promise<BitrixItem[]> {
+  const response = await fetch(`${base}/crm.status.list.json`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      filter: { ENTITY_ID: entityId },
+      order: { SORT: 'ASC' },
+    }),
+  });
+  const payload = await response.json();
+  if (!response.ok || payload.error) throw new Error(payload.error_description ?? payload.error ?? `Bitrix returned HTTP ${response.status}`);
+  return Array.isArray(payload.result) ? payload.result as BitrixItem[] : [];
+}
+
 function asText(value: unknown): string | null {
   return value === null || value === undefined || value === '' ? null : String(value);
 }
@@ -115,6 +129,59 @@ Deno.serve(async (request) => {
     const directionByKey = new Map<string, string>();
     for (const mapping of mapResponse.data ?? []) directionByKey.set(`${mapping.source_type}:${mapping.source_code}`, mapping.direction);
     const syncedAt = new Date().toISOString();
+    let stagesUpserted = 0;
+    let stageSyncWarning: string | null = null;
+    if (!syncActivities && (leadStart === 0 || dealStart === 0)) {
+      try {
+        const categoryResponse = await fetch(`${webhookBase}/crm.dealcategory.list.json`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ order: { SORT: 'ASC' }, filter: { IS_LOCKED: 'N' }, select: ['ID', 'NAME', 'SORT'] }),
+        });
+        const categoryPayload = await categoryResponse.json();
+        if (!categoryResponse.ok || categoryPayload.error) throw new Error(categoryPayload.error_description ?? categoryPayload.error ?? `Bitrix returned HTTP ${categoryResponse.status}`);
+        const categoryResults = Array.isArray(categoryPayload.result) ? categoryPayload.result as BitrixItem[] : [];
+        const categoryRows = new Map<number, { id: number; name: string }>();
+        categoryRows.set(0, { id: 0, name: 'Основная воронка' });
+        for (const item of categoryResults) {
+          const id = asNumber(item.ID);
+          const name = asText(item.NAME);
+          if (id !== null && name) categoryRows.set(id, { id, name });
+        }
+        for (const mapping of mapResponse.data ?? []) {
+          if (mapping.source_type !== 'deal_category') continue;
+          const id = asNumber(mapping.source_code);
+          if (id !== null && !categoryRows.has(id)) categoryRows.set(id, { id, name: String(mapping.direction) });
+        }
+        const stageRows: Record<string, unknown>[] = [];
+        for (const category of categoryRows.values()) {
+          const entityId = category.id === 0 ? 'DEAL_STAGE' : `DEAL_STAGE_${category.id}`;
+          const stages = await readBitrixStages(webhookBase, entityId);
+          for (const stage of stages) {
+            const stageId = asText(stage.STATUS_ID);
+            const name = asText(stage.NAME);
+            if (!stageId || !name) continue;
+            stageRows.push({
+              category_id: category.id,
+              stage_id: stageId,
+              category_name: category.name,
+              stage_name: name,
+              sort_order: asNumber(stage.SORT) ?? 0,
+              semantics: asText(stage.SEMANTICS),
+              direction: directionByKey.get(`deal_category:${category.id}`) ?? null,
+              updated_at: syncedAt,
+            });
+          }
+        }
+        if (stageRows.length) {
+          const { error } = await admin.from('crm_deal_stages').upsert(stageRows, { onConflict: 'category_id,stage_id' });
+          if (error) throw error;
+          stagesUpserted = stageRows.length;
+        }
+      } catch (error) {
+        stageSyncWarning = error instanceof Error ? error.message : 'Не удалось загрузить этапы сделок.';
+      }
+    }
     const leadRows = leadPage.rows.map((item) => {
       const assigned = Number(item.ASSIGNED_BY_ID);
       const rawDirection = leadDirectionField ? asText(item[leadDirectionField]) : null;
@@ -220,6 +287,8 @@ Deno.serve(async (request) => {
       dealsUpserted: dealRows.length,
       unmatchedLeadOwners: leadRows.filter((item) => !item.point_id).length,
       unmatchedDealOwners: dealRows.filter((item) => !item.point_id).length,
+      stagesUpserted,
+      stageSyncWarning,
       activitiesUpserted: activityRows.length,
       unmatchedActivityOwners: activityRows.filter((item) => !item.point_id).length,
       leadNext: leadPage.next,
