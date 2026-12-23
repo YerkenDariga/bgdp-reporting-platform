@@ -1,9 +1,8 @@
 import { defineConfig } from 'vite';
 
-const repositoryName = process.env.GITHUB_REPOSITORY?.split('/')[1];
 const configuredBase = process.env.VITE_BASE_PATH;
-const base = configuredBase || (repositoryName && !repositoryName.endsWith('.github.io')
-  ? `/${repositoryName}/`
-  : '/');
+// Relative assets work both at the repository path on github.io and at the
+// root of the custom reports.baspanagroup.kz domain.
+const base = configuredBase || './';
 
 export default defineConfig({ base });
