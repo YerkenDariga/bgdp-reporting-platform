@@ -21,6 +21,7 @@ let currentRole: AppRole = 'pending';
 let points: Point[] = [];
 let leads: Lead[] = [];
 let deals: Deal[] = [];
+let currentDeals: Deal[] = [];
 let dealStages: DealStage[] = [];
 let activities: Activity[] = [];
 let reports: ManualReport[] = [];
@@ -138,7 +139,7 @@ async function loadData(month = currentMonth()): Promise<void> {
     dealStages = await selectAll<DealStage>('crm_deal_stages', 'category_id,stage_id,category_name,stage_name,sort_order,semantics,direction');
     const pointIds = points.map((point) => point.id);
     if (!pointIds.length && !globalRoles.includes(currentRole)) {
-      leads = []; deals = []; activities = []; reports = []; expenses = [];
+      leads = []; deals = []; currentDeals = []; activities = []; reports = []; expenses = [];
     } else {
       const bounds = dateBounds(month);
       const createdScope = (query: any) => {
@@ -146,14 +147,16 @@ async function loadData(month = currentMonth()): Promise<void> {
         if (!globalRoles.includes(currentRole)) next = next.in('point_id', pointIds);
         return next;
       };
+      const pointScope = (query: any) => !globalRoles.includes(currentRole) ? query.in('point_id', pointIds) : query;
       const dateScope = (column: string) => (query: any) => {
         let next = query.gte(column, bounds.from.slice(0, 10)).lt(column, bounds.to.slice(0, 10));
         if (!globalRoles.includes(currentRole)) next = next.in('point_id', pointIds);
         return next;
       };
-      [leads, deals, activities, reports, expenses] = await Promise.all([
+      [leads, deals, currentDeals, activities, reports, expenses] = await Promise.all([
         selectAll<Lead>('crm_leads', 'bitrix_id,point_id,direction,broker_bitrix_user_id,broker_name,status_id,source_id,utm_campaign,quality,first_contact_at,consultation_at,bank_application_at,bank_result,response_minutes,created_at', createdScope),
         selectAll<Deal>('crm_deals', 'bitrix_id,point_id,direction,broker_bitrix_user_id,broker_name,category_id,stage_id,stage_semantic_id,opportunity,currency_id,utm_campaign,created_at,closed_at', createdScope),
+        selectAll<Deal>('crm_deals', 'bitrix_id,point_id,direction,broker_bitrix_user_id,broker_name,category_id,stage_id,stage_semantic_id,opportunity,currency_id,utm_campaign,created_at,closed_at', pointScope),
         selectAll<Activity>('crm_activities', 'bitrix_id,point_id,direction,broker_bitrix_user_id,broker_name,responsible_user_id,activity_type,created_at,due_at,is_completed,completed_at', createdScope),
         selectAll<ManualReport>('manual_reports', 'id,point_id,report_date,report_type,broker_name,broker_bitrix_user_id,outside_crm_leads,outside_crm_consultations,outside_crm_bank_apps,outside_crm_approvals,outside_crm_refusals,daily_summary,challenges,priority_tomorrow,linked_crm_ids,submitted_by_name,week_start,week_end,mentor_name,meetings_with_brokers,cases_reviewed,escalations_to_uk,point_checks,risks,uk_decisions,next_week_tasks,task_due_date,task_status,plan_successful_deals,plan_amount,approved_by,approved_at,plan_note,status,created_by,created_at', dateScope('report_date')),
         selectAll<Expense>('marketing_expenses', 'id,point_id,expense_date,source,utm_campaign,amount,comment', dateScope('expense_date')),
@@ -237,6 +240,7 @@ function renderDashboard(month = currentMonth()): void {
   const shownPoints = visiblePoints();
   const visibleLeads = visibleRows(leads);
   const visibleDeals = visibleRows(deals);
+  const visibleCurrentDeals = visibleRows(currentDeals);
   const visibleActivities = visibleRows(activities);
   const wonDeals = visibleDeals.filter((deal) => deal.stage_semantic_id === 'S');
   const consultations = visibleLeads.filter((lead) => lead.consultation_at).length;
@@ -277,6 +281,12 @@ function renderDashboard(month = currentMonth()): void {
     dealStageCounts.set(key, (dealStageCounts.get(key) ?? 0) + 1);
   }
   const stageByKey = new Map(dealStages.map((stage) => [`${Number(stage.category_id)}:${stage.stage_id}`, stage]));
+  const currentConsultationStages = visibleCurrentDeals.map((deal) => ({
+    deal,
+    name: stageByKey.get(`${Number(deal.category_id || 0)}:${deal.stage_id}`)?.stage_name.toLocaleLowerCase('ru').replace(/ё/g, 'е') ?? '',
+  }));
+  const consultationScheduled = currentConsultationStages.filter(({ name }) => name.includes('консультац') && name.includes('назнач')).length;
+  const consultationConducted = currentConsultationStages.filter(({ name }) => name.includes('консультац') && name.includes('проведен')).length;
   const stageRows = dealStages
     .filter((stage) => !directionFilter || stage.direction === directionFilter)
     .map((stage) => {
@@ -335,7 +345,7 @@ function renderDashboard(month = currentMonth()): void {
       <header class="topbar"><div><p class="eyebrow">Отчётность филиалов</p><h1>Добрый день</h1><p class="muted">Показатели CRM и ручные отчёты за ${esc(monthText)}</p></div><div class="topbar-actions">${globalRoles.includes(currentRole) ? '<button class="secondary-button" id="sync-bitrix">Обновить из Bitrix24</button>' : ''}<button class="avatar">${esc((currentSession?.user.email?.[0] ?? 'B').toUpperCase())}</button></div></header>
       <div id="sync-status" class="sync-status" role="status"></div>
       <section class="filter-panel" aria-label="Фильтры отчёта"><label>Период<input id="month-filter" type="month" value="${esc(month)}" /></label><label>Город<select id="city-filter"><option value="">Все доступные города</option>${cities.map((city) => `<option value="${esc(city)}" ${cityFilter === city ? 'selected' : ''}>${esc(city)}</option>`).join('')}</select></label><label>Франчайзи / точка<select id="point-filter"><option value="">Все доступные точки</option>${cityPoints.map((point) => `<option value="${esc(point.id)}" ${pointFilter === point.id ? 'selected' : ''}>${esc(point.bitrix_profile_name || point.franchisee_label)} · ${esc(point.point_name)}</option>`).join('')}</select></label><label>Направление<select id="direction-filter"><option value="">Все направления</option>${Object.entries(directions).map(([key, value]) => `<option value="${key}" ${directionFilter === key ? 'selected' : ''}>${esc(value)}</option>`).join('')}</select></label></section>
-      <section class="metrics-grid" id="overview"><article class="metric-card"><span>Заявки из CRM</span><strong>${visibleLeads.length}</strong><small>По выбранным точкам</small></article><article class="metric-card"><span>Консультации</span><strong>${consultations}</strong><small>Дата консультации в CRM</small></article><article class="metric-card"><span>Заявки в банк</span><strong>${bankApps}</strong><small>Дата подачи в CRM</small></article><article class="metric-card accent-card"><span>Успешные сделки</span><strong>${wonDeals.length}</strong><small>Стадия Bitrix24</small></article><article class="metric-card"><span>Просроченные действия</span><strong>${overdue}</strong><small>${onTime} действий закрыто в срок</small></article><article class="metric-card"><span>Конверсия в консультацию</span><strong>${visibleLeads.length ? Math.round(consultations / visibleLeads.length * 100) : 0}%</strong><small>Консультации / обращения</small></article><article class="metric-card"><span>Конверсия в заявку</span><strong>${consultations ? Math.round(bankApps / consultations * 100) : 0}%</strong><small>Заявки в банк / консультации</small></article><article class="metric-card"><span>Доля одобрений</span><strong>${bankApps ? Math.round(approvedLeads / bankApps * 100) : 0}%</strong><small>Одобрения / заявки в банк</small></article></section>
+      <section class="metrics-grid" id="overview"><article class="metric-card accent-card"><span>Консультация назначена</span><strong>${consultationScheduled}</strong><small>Сейчас на этапе Bitrix24 · все даты</small></article><article class="metric-card accent-card"><span>Консультация проведена</span><strong>${consultationConducted}</strong><small>Сейчас на этапе Bitrix24 · все даты</small></article><article class="metric-card"><span>Заявки из CRM</span><strong>${visibleLeads.length}</strong><small>За выбранный месяц</small></article><article class="metric-card"><span>Заявки в банк</span><strong>${bankApps}</strong><small>Дата подачи в CRM</small></article><article class="metric-card"><span>Успешные сделки</span><strong>${wonDeals.length}</strong><small>Стадия Bitrix24 за выбранный месяц</small></article><article class="metric-card"><span>Просроченные действия</span><strong>${overdue}</strong><small>${onTime} действий закрыто в срок</small></article><article class="metric-card"><span>Конверсия в консультацию</span><strong>${visibleLeads.length ? Math.round(consultations / visibleLeads.length * 100) : 0}%</strong><small>По датам в карточках лидов</small></article><article class="metric-card"><span>Конверсия в заявку</span><strong>${consultations ? Math.round(bankApps / consultations * 100) : 0}%</strong><small>Заявки в банк / консультации</small></article><article class="metric-card"><span>Доля одобрений</span><strong>${bankApps ? Math.round(approvedLeads / bankApps * 100) : 0}%</strong><small>Одобрения / заявки в банк</small></article></section>
       <section class="content-card"><div class="section-heading"><div><p class="eyebrow">Сводка по точкам</p><h2>Работа филиалов</h2></div><span class="subtle-count">${shownPoints.length} точек</span></div>${perPoint ? `<div class="table-wrap"><table><thead><tr><th>Точка / профиль Bitrix</th><th>Лиды</th><th>Сделки</th><th>Успешные / план</th><th>Просрочки</th><th>Первый контакт</th><th>План суммы</th><th>Реклама</th></tr></thead><tbody>${perPoint}</tbody></table></div>` : '<p class="empty-state">Нет точек, доступных вашему аккаунту. Попросите УК назначить точку.</p>'}</section>
       <section class="content-card"><div class="section-heading"><div><p class="eyebrow">Визуальное сравнение</p><h2>Новые лиды по точкам</h2></div><span class="subtle-count">${esc(monthText)}</span></div>${leadBars ? `<div class="bar-chart">${leadBars}</div>` : '<p class="empty-state">Нет доступных точек.</p>'}</section>
       <section class="content-card"><div class="section-heading"><div><p class="eyebrow">Текущий этап сделки в Bitrix24</p><h2>Заявки по этапам воронки</h2><p class="muted">Показаны сделки, созданные в выбранном месяце, сгруппированные по их текущему этапу. Город, точка и направление учитываются в фильтрах выше.</p></div></div>${stageBars ? `<div class="bar-chart stage-chart">${stageBars}</div>` : '<p class="empty-state">Названия этапов ещё не загружены. Нажмите «Обновить из Bitrix24».</p>'}</section>
